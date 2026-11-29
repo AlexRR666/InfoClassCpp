@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 #include <cstdlib>
+#include <locale.h>
 
 // ------------------------------------------------------------
 // 数据结构
@@ -1563,9 +1564,9 @@ Story buildStory5() {
 // 主菜单
 // ============================================================
 int main() {
-#ifdef _WIN32
-    system("chcp 65001 > nul");
-#endif
+    system("chcp 936 > nul");
+    // system("chcp 65001 > nul"); // 需要 UTF-8 中文时打开这个
+    setlocale(LC_ALL, "zh-CN");
 
     Story easy       = buildEasy();
     Story medium     = buildMedium();
@@ -1583,6 +1584,7 @@ int main() {
         std::cout << "  1) 简单：《雨夜寻猫》    —— 无限制，4 种结局\n";
         std::cout << "  2) 中等：《雾隐古堡》    —— 多线索探索，6 种结局\n";
         std::cout << "  3) 困难：《十三声钟响》  —— 5 种结局\n";
+
         if (hardCleared)
             std::cout << "  4) 极难：《回音之井》    —— 8 种结局\n";
         else
@@ -1620,30 +1622,27 @@ int main() {
             runStory(medium);
         } else if (c == 3) {
             bool cleared = runStory(hard);
-            if (cleared) {
-                if (!hardCleared) {
-                    std::cout << "\n" << std::string(62, '#') << "\n";
-                    std::cout << "  【新的故事已解锁：《回音之井》】\n";
-                    std::cout << std::string(62, '#') << "\n";
-                    pause();
-                }
+            if (cleared && !hardCleared) {
+                std::cout << "\n" << std::string(62, '#') << "\n";
+                std::cout << "  【新的故事已解锁：《回音之井》】\n";
+                std::cout << std::string(62, '#') << "\n";
                 hardCleared = true;
+                pause();
             }
         } else if (c == 4) {
             bool cleared = runStory(impossible);
-            if (cleared) {
-                if (!impCleared) {
-                    std::cout << "\n" << std::string(62, '#') << "\n";
-                    std::cout << "  【新的故事已解锁：《午夜末班车》】\n";
-                    std::cout << std::string(62, '#') << "\n";
-                    pause();
-                }
+            if (cleared && !impCleared) {
+                std::cout << "\n" << std::string(62, '#') << "\n";
+                std::cout << "  【新的故事已解锁：《午夜末班车》】\n";
+                std::cout << std::string(62, '#') << "\n";
                 impCleared = true;
+                pause();
             }
         } else if (c == 5) {
             runStory(nightmare);
         }
     }
+
     std::cout << "再见！\n";
     pause();
     return 0;
