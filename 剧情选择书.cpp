@@ -1,5 +1,5 @@
 // ============================================================
-//  五故事剧情选择书
+//  七故事剧情选择书
 //  编译: g++ -std=c++17 -O2 -o story main.cpp
 //  Windows/MSVC 请加 /utf-8 编译选项
 // ============================================================
@@ -10,7 +10,10 @@
 #include <set>
 #include <sstream>
 #include <cstdlib>
-#include <locale.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 // ------------------------------------------------------------
 // 数据结构
@@ -38,6 +41,7 @@ struct Story {
     std::string tickText;
     bool tickShowCount = false;
     std::set<std::string> successEndings;
+    std::string trueEnding;
     std::map<std::string, Node> nodes;
 };
 
@@ -45,20 +49,31 @@ struct Story {
 // 物品名称
 // ------------------------------------------------------------
 static const std::map<std::string, std::string> kItemNames = {
-    {"rope",       "麻绳"},
-    {"torch",      "火把"},
-    {"torch4",     "火折子"},
-    {"key",        "黄铜钥匙"},
-    {"knowledge",  "古书知识"},
-    {"secret",     "守卫的秘密"},
-    {"silver_key", "银钥匙"},
-    {"diary",      "守钟人日记"},
-    {"inscription","机关铭文"},
-    {"coin",       "古币"},
-    {"mirror",     "铜镜"},
-    {"memory",     "城市记忆"},
-    {"flashlight","手电筒"},
-    {"old_ticket","旧车票"},
+    {"rope",         "麻绳"},
+    {"torch",        "火把"},
+    {"torch4",       "火折子"},
+    {"key",          "黄铜钥匙"},
+    {"knowledge",    "古书知识"},
+    {"secret",       "守卫的秘密"},
+    {"silver_key",   "银钥匙"},
+    {"diary",        "守钟人日记"},
+    {"inscription",  "机关铭文"},
+    {"coin",         "古币"},
+    {"mirror",       "铜镜"},
+    {"memory",       "城市记忆"},
+    {"flashlight",   "手电筒"},
+    {"old_ticket",   "旧车票"},
+    {"matches",      "火柴"},
+    {"note",         "字条"},
+    {"candle",       "蜡烛"},
+    {"old_key",      "旧钥匙"},
+    {"fuse",         "保险丝"},
+    {"elevator_key", "电梯钥匙"},
+    {"clue",         "镜背提示"},
+    {"shard",        "镜子碎片"},
+    {"pill",         "安眠药"},
+    {"battery",      "备用电池"},
+    {"magnifier",    "放大镜"},
 };
 
 std::string itemName(const std::string& f) {
@@ -67,22 +82,22 @@ std::string itemName(const std::string& f) {
 }
 
 // ------------------------------------------------------------
-// 暂停
+// 输入 / 暂停（std::cin，输入 0 回主菜单）
 // ------------------------------------------------------------
-void pause() {
-    std::cout << "\n按回车键继续……";
-    std::string dummy;
-    std::getline(std::cin, dummy);
+bool pause() {
+    std::cout << "\n按回车键继续（输入 0 回主菜单）……" << std::flush;
+    std::string d;
+    if (!std::getline(std::cin, d)) return false;
+    return d != "0";
 }
 
-// ------------------------------------------------------------
-// 输入
-// ------------------------------------------------------------
 int readChoice(int minChoice, int maxChoice) {
     while (true) {
-        std::cout << "请输入编号 (" << minChoice << "-" << maxChoice << "): " << std::flush;
+        std::cout << "请输入编号 (" << minChoice << "-" << maxChoice
+                  << "，输入 0 回主菜单): " << std::flush;
         std::string line;
         if (!std::getline(std::cin, line)) return -1;
+        if (line == "0") return 0;
         std::istringstream iss(line);
         int v = 0;
         if ((iss >> v) && v >= minChoice && v <= maxChoice) return v;
@@ -90,22 +105,72 @@ int readChoice(int minChoice, int maxChoice) {
     }
 }
 
+int readMenuChoice(int maxChoice, bool& hardCleared, bool& impCleared, bool& story6Unlocked) {
+    while (true) {
+        std::cout << "请输入编号 (-1 退出): " << std::flush;
+        std::string line;
+        if (!std::getline(std::cin, line)) return -1;
+
+        if (line == "-1") return -1;
+
+        if (line == "18") {
+            std::cout << "请输入代码……\n";
+            std::string code;
+            if (!std::getline(std::cin, code)) return -1;
+            if (code != "unlock_4" && code != "unlock_5" && code != "unlock_6") {
+                std::cout << "代码无效，没有效果。\n";
+                return -2;
+            }
+            std::cout << "识别到代码 " << code
+                      << "。按回车键确认解锁，输入其他内容取消：";
+            std::string confirm;
+            if (!std::getline(std::cin, confirm)) return -1;
+            if (!confirm.empty()) {
+                std::cout << "已取消。\n";
+                return -2;
+            }
+            if (code == "unlock_4") {
+                hardCleared = true;
+                std::cout << "已解锁《回音之井》。\n";
+            } else if (code == "unlock_5") {
+                impCleared = true;
+                std::cout << "已解锁《午夜末班车》。\n";
+            } else if (code == "unlock_6") {
+                story6Unlocked = true;
+                std::cout << "已解锁《回廊尽头》。\n";
+            }
+            return -2;
+        }
+
+        std::istringstream iss(line);
+        int v = 0;
+        if ((iss >> v) && v >= 0 && v <= maxChoice) return v;
+        std::cout << "输入无效，请重新输入。\n";
+    }
+}
+
 // ------------------------------------------------------------
-// 运行一个故事，返回是否达成成功结局
+// 运行一个故事
 // ------------------------------------------------------------
-bool runStory(const Story& story) {
+bool runStory(const Story& story, bool* reachedTrue = nullptr) {
     std::cout << "\n" << std::string(62, '#') << "\n";
     std::cout << story.intro << "\n";
     std::cout << std::string(62, '#') << "\n";
     if (story.maxSteps > 0 && story.showSteps)
         std::cout << "【步数上限：" << story.maxSteps << " 步】\n";
-    std::cout << "按回车键开始……";
-    { std::string dummy; std::getline(std::cin, dummy); }
+    std::cout << "按回车键开始（输入 0 回主菜单）……" << std::flush;
+    {
+        std::string d;
+        if (!std::getline(std::cin, d)) return false;
+        if (d == "0") return false;
+    }
 
     std::set<std::string> flags;
     std::string current = story.start;
     int steps = 0;
     bool forcedTimeout = false;
+
+    if (reachedTrue) *reachedTrue = false;
 
     while (true) {
         auto it = story.nodes.find(current);
@@ -154,7 +219,9 @@ bool runStory(const Story& story) {
         if (avail.empty()) {
             std::cout << "\n—— 故事到此结束 ——\n";
             bool success = story.successEndings.count(current) > 0;
-            pause();
+            if (reachedTrue && !story.trueEnding.empty())
+                *reachedTrue = (current == story.trueEnding);
+            if (!pause()) return false;
             return success;
         }
 
@@ -166,10 +233,8 @@ bool runStory(const Story& story) {
         std::cout << "\n";
 
         int sel = readChoice(1, static_cast<int>(avail.size()));
-        if (sel < 0) {
-            pause();
-            return false;
-        }
+        if (sel == 0) return false;
+        if (sel < 0) { pause(); return false; }
 
         const Choice& ch = *avail[sel - 1];
 
@@ -919,10 +984,7 @@ Story buildImpossible() {
 }
 
 // ============================================================
-// 故事 5：午夜末班车（噩梦 · 1 好 + 8 坏 + 1 隐藏）
-// 内部 14 步上限；超时按区域分为车厢/站台/隧道三种爆炸结局
-// 好结局“黎明”最短 12 步；隐藏结局“抵达”正好 14 步
-// 第 12 步拿旧车票，第 13 步从检修通道回到车厢，第 14 步递票
+// 故事 5：午夜末班车（噩梦）
 // ============================================================
 Story buildStory5() {
     Story s;
@@ -935,8 +997,8 @@ Story buildStory5() {
     s.maxSteps = 14;
     s.timeoutNode = "s5_timeout_carriage";
     s.showSteps = false;
+    s.trueEnding = "s5_true_end";
 
-    // ---------------- 车厢 ----------------
     s.nodes["s5_start"] = {
         "车厢在黑暗里向前疾驰。头顶的灯一闪一闪。\n"
         "你身边的座位上，坐着一个沉默的黑衣乘客。\n"
@@ -1240,7 +1302,6 @@ Story buildStory5() {
         {}
     };
 
-    // ---------------- 站台 ----------------
     s.nodes["s5_escape_door"] = {
         "你甩开售票员和乘客，冲到了车厢连接处。\n"
         "列车还在全速行驶，但车速略微慢了一点点——\n"
@@ -1328,7 +1389,6 @@ Story buildStory5() {
         {}
     };
 
-    // ---------------- 隧道 ----------------
     s.nodes["s5_tunnel"] = {
         "你走进右边的通道。这里其实是一条废弃的隧道，\n"
         "脚下的铁轨一直延伸进黑暗里。\n"
@@ -1402,7 +1462,6 @@ Story buildStory5() {
         }
     };
 
-    // ---------------- 涵洞 ----------------
     s.nodes["s5_alcove"] = {
         "你钻进涵洞深处。\n"
         "越往里走，空气越冷，脚下的积水没过了脚踝。\n"
@@ -1418,7 +1477,6 @@ Story buildStory5() {
         }
     };
 
-    // 第 12 步：拿到旧车票
     s.nodes["s5_alcove_ticket"] = {
         "你把那张旧车票小心地收进贴身口袋。\n"
         "凹龛旁边那条检修通道很窄，但足够一个人侧身通过。\n"
@@ -1430,7 +1488,6 @@ Story buildStory5() {
         }
     };
 
-    // 第 13 步：从检修通道回到车厢
     s.nodes["s5_conductor_return"] = {
         "你沿着检修通道一路向上，推开头顶的井盖，\n"
         "重新爬回了车厢。\n"
@@ -1444,7 +1501,6 @@ Story buildStory5() {
         }
     };
 
-    // 第 14 步：隐藏结局
     s.nodes["s5_true_end"] = {
         "你把旧车票递到售票员面前。\n"
         "售票员接过车票，凑到帽檐下看了很久。\n"
@@ -1461,7 +1517,6 @@ Story buildStory5() {
         {}
     };
 
-    // ---------------- 井盖 ----------------
     s.nodes["s5_hatch"] = {
         "你爬到铁梯顶端。头顶是一块圆形的铸铁井盖。\n"
         "井盖边缘透进来一线天光。\n"
@@ -1482,7 +1537,6 @@ Story buildStory5() {
         }
     };
 
-    // ---------------- 好结局 ----------------
     s.nodes["s5_good"] = {
         "你用尽全身力气推开井盖。\n"
         "清晨的阳光扑面而来，风里带着青草和雨后的味道。\n"
@@ -1492,7 +1546,6 @@ Story buildStory5() {
         {}
     };
 
-    // ---------------- 超时爆炸：车厢 ----------------
     s.nodes["s5_timeout_carriage"] = {
         "第十四步。\n"
         "你还困在车厢里，脚下的地板忽然剧烈震动。\n"
@@ -1504,7 +1557,6 @@ Story buildStory5() {
         {}
     };
 
-    // ---------------- 超时爆炸：站台 ----------------
     s.nodes["s5_timeout_platform"] = {
         "第十四步。\n"
         "你还在站台附近，脚下的地面忽然剧烈震动。\n"
@@ -1516,7 +1568,6 @@ Story buildStory5() {
         {}
     };
 
-    // ---------------- 超时爆炸：隧道 ----------------
     s.nodes["s5_timeout_tunnel"] = {
         "第十四步。\n"
         "你还在隧道里，脚下的铁轨忽然剧烈震动。\n"
@@ -1528,7 +1579,6 @@ Story buildStory5() {
         {}
     };
 
-    // ---------------- 按区域映射超时节点 ----------------
     for (const auto& id : {
         "s5_start", "s5_search", "s5_window",
         "s5_face1", "s5_face2", "s5_face3",
@@ -1561,30 +1611,731 @@ Story buildStory5() {
 }
 
 // ============================================================
+// 故事 6：回廊尽头（地狱 · 30 结局）
+// ============================================================
+Story buildStory6() {
+    Story s;
+    s.title = "回廊尽头";
+    s.intro = "《回廊尽头》—— 地狱难度\n"
+              "你在 301 室的床上醒来。窗帘拉得严严实实，分不清白天黑夜。\n"
+              "床头柜上压着一张字条：“灯灭之前，离开这里。”\n"
+              "门外走廊的灯，已经开始闪了。\n"
+              "这栋公寓有三十种结局，只有很少人能够活到天亮。";
+    s.start = "s6_start";
+    s.maxSteps = 32;
+    s.timeoutNode = "s6_timeout";
+    s.showSteps = false;
+    s.tickText = "走廊的灯闪了一下";
+    s.tickShowCount = false;
+    s.trueEnding = "s6_good";
+
+    s.nodes["s6_start"] = {
+        "你站在 301 室里。房间不大：一张床、一个床头柜、\n"
+        "一扇拉着窗帘的窗，以及一扇通往走廊的门。\n"
+        "门缝里透进走廊忽明忽暗的灯光。",
+        {
+            {"开门出去",         "s6_hall1",    "", {}},
+            {"查看窗户",         "s6_window",   "", {}},
+            {"翻床头柜抽屉",     "s6_drawer",   "matches+note", {}},
+            {"回床上再躺一会儿", "s6_delay_bed","", {}},
+        }
+    };
+
+    s.nodes["s6_delay_bed"] = {
+        "你回到床上坐下。床垫发出一声轻响。\n"
+        "窗帘缝里透不进光，分不清现在是几点。\n"
+        "你得做点什么。",
+        {
+            {"起身", "s6_start", "", {}},
+        }
+    };
+
+    s.nodes["s6_window"] = {
+        "你拉开窗帘。窗外不是街道，而是一片浓得化不开的雾。\n"
+        "玻璃上倒映出你的脸，脸色比想象中还要苍白。\n"
+        "窗台边沿积着薄灰，窗锁是坏的。",
+        {
+            {"打开窗探身出去",     "s6_bad_jump",       "", {"rope"}},
+            {"拉上窗帘回床上睡",   "s6_bad_return_bed", "", {"pill"}},
+            {"回到房间",           "s6_start",          "", {}},
+        }
+    };
+
+    s.nodes["s6_drawer"] = {
+        "你拉开床头柜抽屉。里面有一盒火柴和一张折起的字条。\n"
+        "字条正面写着几行小字，背面似乎也有字。\n"
+        "抽屉底部还传来空洞的回响——下面好像还有空间。",
+        {
+            {"读字条正面",   "s6_note_front",   "", {}},
+            {"读字条背面",   "s6_bad_note",     "", {"magnifier"}},
+            {"趴下看床底",   "s6_bad_bed_under","", {"flashlight"}},
+            {"回房间",       "s6_start",        "", {}},
+        }
+    };
+
+    s.nodes["s6_note_front"] = {
+        "字条正面写着：\n"
+        "“灯灭之前，别照镜子；电梯要钥匙，也要光。\n"
+        " 值班室有钥匙，储物间有光。别相信猫眼。”\n"
+        "你把字条收好，记下了这几句话。",
+        {
+            {"回房间", "s6_start", "", {}},
+        }
+    };
+
+    s.nodes["s6_hall1"] = {
+        "你走进走廊。灯管每隔几秒就闪一下，发出嗡嗡的电流声。\n"
+        "左边通向楼梯和电梯，右边通向 303 和储物间，\n"
+        "走廊中段有一间亮着灯的值班室。",
+        {
+            {"往左走",       "s6_left",    "", {}},
+            {"往右走",       "s6_right",   "", {}},
+            {"进值班室",     "s6_office",  "", {}},
+            {"回 301",       "s6_start",   "", {}},
+        }
+    };
+
+    s.nodes["s6_left"] = {
+        "你走到走廊左端。楼梯间的门虚掩着，电梯停在对面，\n"
+        "指示灯一动不动。墙里传来断断续续的低语。\n"
+        "走廊尽头的配电箱门半开着，露出里面黑黢黢的线槽。",
+        {
+            {"进楼梯间",         "s6_stairs",        "", {}},
+            {"等电梯",           "s6_elevator",      "", {}},
+            {"检查走廊配电箱",   "s6_fusebox",       "", {}},
+            {"听墙里的声音",     "s6_bad_whisper",   "", {"magnifier"}},
+            {"回走廊",           "s6_hall1",         "", {}},
+        }
+    };
+
+    s.nodes["s6_fusebox"] = {
+        "配电箱门半开着，锈迹从铰链一路爬到箱底，\n"
+        "像有什么东西从里面往外抓过。\n"
+        "箱里除了电闸，还有一个应急电源槽。\n"
+        "槽里卡着一节备用电池，电池外壳上缠着几缕\n"
+        "又细又长的头发，湿漉漉的，像是刚从谁身上拔下来。\n"
+        "电闸旁贴着一张便条，字迹潦草，墨迹被水洇开：\n"
+        "“应急电源已拆。要坐电梯，自己装电池。\n"
+        " 装的时候别回头。”",
+        {
+            {"拿走备用电池",     "s6_left", "battery", {}},
+            {"不拿，回走廊左端", "s6_left", "",        {}},
+        }
+    };
+
+    s.nodes["s6_right"] = {
+        "你走到走廊右端。303 的门紧闭着，门缝下透出一线光。\n"
+        "旁边是储物间的推拉门，再往里是消防通道。",
+        {
+            {"敲 303 的门",   "s6_neighbor",   "", {}},
+            {"进储物间",       "s6_storage",    "", {}},
+            {"查看消防通道",   "s6_fire_exit",  "", {}},
+            {"回走廊",         "s6_hall1",      "", {}},
+        }
+    };
+
+    s.nodes["s6_fire_exit"] = {
+        "消防通道的门上挂着“常闭”的牌子，门把手却被人拧过。\n"
+        "门后传来风声，还有一点烧焦的味道。",
+        {
+            {"推开门",   "s6_bad_fire",  "", {"rope"}},
+            {"回走廊",   "s6_right",     "", {}},
+        }
+    };
+
+    s.nodes["s6_stairs"] = {
+        "楼梯间比走廊更暗。台阶上积着灰，扶手冰凉。\n"
+        "往上通往天台，往下通往地下室。",
+        {
+            {"往上走",         "s6_roof",             "", {}},
+            {"往下走",         "s6_basement",         "", {}},
+            {"一步两级快跑",   "s6_bad_stair_fall",   "", {"flashlight"}},
+            {"回走廊",         "s6_hall1",            "", {}},
+        }
+    };
+
+    s.nodes["s6_roof"] = {
+        "你推开天台的门。风很大，天边没有一丝光。\n"
+        "天台边缘没有护栏，一个穿旧大衣的人背对着你站在边上。",
+        {
+            {"走到天台边缘",     "s6_bad_roof",     "", {}},
+            {"和那个人说话",     "s6_bad_stranger", "", {}},
+            {"回楼梯间",         "s6_stairs",       "", {}},
+        }
+    };
+
+    s.nodes["s6_basement"] = {
+        "地下室堆满旧家具和纸箱，空气里有股潮湿的霉味。\n"
+        "尽头有两扇门：一扇写着“水泵房”，一扇写着“配电室”。",
+        {
+            {"探索地下室", "s6_basement2", "", {}},
+            {"回楼梯间",   "s6_stairs",    "", {}},
+        }
+    };
+
+    s.nodes["s6_basement2"] = {
+        "你站在两扇门前。水泵房里传来滴答的水声，\n"
+        "配电室的门缝里透出微弱的电火花。\n"
+        "角落里有一堆旧帆布，似乎能藏人。",
+        {
+            {"打开水泵房",   "s6_bad_flood", "", {}},
+            {"打开配电室",   "s6_power",     "", {}},
+            {"躲进角落",     "s6_bad_hide",  "", {}},
+            {"回楼梯间",     "s6_stairs",    "", {}},
+        }
+    };
+
+    s.nodes["s6_power"] = {
+        "配电室里一排电闸整齐排列，最左边那个标着“总闸”。\n"
+        "墙上的工具箱半开着，里面有一截备用保险丝和一支手电筒。",
+        {
+            {"拉下总闸",       "s6_bad_power",   "", {}},
+            {"拆下保险丝",     "s6_basement2",   "fuse", {}},
+            {"拿走手电筒",     "s6_basement2",   "flashlight", {}},
+            {"回地下室",       "s6_basement2",   "", {}},
+        }
+    };
+
+    s.nodes["s6_elevator"] = {
+        "电梯门紧闭，楼层显示屏停在“3”，一动不动。\n"
+        "门边有一个钥匙孔，旁边是一块老式按钮面板。",
+        {
+            {"查看电梯按钮", "s6_elevator_panel", "", {}},
+            {"用钥匙启动电梯", "s6_elevator_key", "", {"elevator_key"}},
+            {"回走廊",         "s6_hall1",        "", {}},
+        }
+    };
+
+    s.nodes["s6_elevator_panel"] = {
+        "按钮面板上只有三个按钮：1、顶楼、B1。\n"
+        "每个按钮旁边都有一道浅浅的划痕。\n"
+        "你伸手按了下去——",
+        {
+            {"按 1 楼",  "s6_bad_elevator1", "", {}},
+            {"按顶楼",   "s6_bad_elevator2", "", {}},
+            {"按 B1",    "s6_bad_elevator3", "", {}},
+            {"收回手",   "s6_elevator",      "", {}},
+        }
+    };
+
+    s.nodes["s6_elevator_key"] = {
+        "你把钥匙插进锁孔，电梯门缓缓打开。\n"
+        "轿厢里灯光昏黄，四壁都是老旧的木饰面。\n"
+        "面板上的按钮亮了起来，但电梯里似乎不止你一个人。\n"
+        "面板下方有一个空着的电池仓，仓盖是开的。",
+        {
+            {"点燃蜡烛，装入保险丝，按 1 楼", "s6_good", "",
+             {"matches", "candle", "fuse", "elevator_key", "clue", "battery"}},
+            {"打着手电筒，装入保险丝，按 1 楼", "s6_good", "",
+             {"flashlight", "fuse", "elevator_key", "clue", "battery"}},
+            {"打着手电筒，按顶楼", "s6_sunrise", "",
+             {"flashlight", "fuse", "elevator_key", "clue", "battery"}},
+            {"按 1 楼",   "s6_bad_elevator_dark", "", {}},
+            {"按顶楼",    "s6_bad_elevator2",     "", {}},
+            {"走出电梯",  "s6_hall1",             "", {}},
+        }
+    };
+
+    s.nodes["s6_neighbor"] = {
+        "你站在 303 门前。门里没有脚步声，但门缝下的光在动。\n"
+        "门边有一个猫眼，从里面被堵住了。",
+        {
+            {"敲门",             "s6_bad_neighbor1", "", {"note"}},
+            {"从门缝往里看",     "s6_bad_neighbor2", "", {"note"}},
+            {"用镜子碎片看猫眼", "s6_bad_peephole",  "", {"shard"}},
+            {"用旧钥匙开门",     "s6_room303",       "", {"old_key"}},
+            {"回走廊",           "s6_hall1",         "", {}},
+        }
+    };
+
+    s.nodes["s6_room303"] = {
+        "旧钥匙居然真的转开了 303 的门。\n"
+        "屋里陈设和 301 几乎一样，只是多了一台老电视、\n"
+        "一部座机电话、一间浴室和一个大衣柜。\n"
+        "空气里有股说不出的甜腻味道。",
+        {
+            {"打开电视",         "s6_bad_tv",     "", {}},
+            {"接起电话",         "s6_bad_phone",  "", {}},
+            {"走进浴室",         "s6_bath",       "", {}},
+            {"打开衣柜",         "s6_closet",     "", {}},
+            {"离开 303，回走廊", "s6_hall1",      "", {}},
+        }
+    };
+
+    s.nodes["s6_bath"] = {
+        "浴室里灯管嗡嗡作响，镜子上蒙着一层水汽。\n"
+        "浴缸的帘子拉着，帘子后面有水声。\n"
+        "洗手台上放着半块碎镜片。",
+        {
+            {"拉开浴缸帘",       "s6_bad_bath",     "", {}},
+            {"用蜡烛照亮镜子",   "s6_clue_mirror",  "", {"matches", "candle"}},
+            {"擦开镜面看镜子",   "s6_bad_mirror",   "", {}},
+            {"拿走镜子碎片",     "s6_bath",         "shard", {}},
+            {"回房间",           "s6_room303",      "", {}},
+        }
+    };
+
+    s.nodes["s6_clue_mirror"] = {
+        "你点燃蜡烛，暖黄色的光照在蒙雾的镜面上。\n"
+        "水汽散开，镜子背面浮现出几行倒着写的字。\n"
+        "你借着烛光把它们读了出来：\n"
+        "“电梯的灯早坏了，换一截保险丝，点一支蜡烛。\n"
+        " 钥匙在值班台，火在你口袋里。\n"
+        " 灯亮着的时候按 1 楼，别回头。”\n"
+        "你把这段话记在心里。",
+        {
+            {"回房间", "s6_room303", "clue", {}},
+        }
+    };
+
+    s.nodes["s6_closet"] = {
+        "衣柜门一开，一股樟脑味扑面而来。\n"
+        "里面挂着几件旧衣服，衣服下面似乎有什么东西。\n"
+        "衣柜顶上搁着一把放大镜。",
+        {
+            {"拿走放大镜", "s6_closet",     "magnifier", {}},
+            {"钻进去",     "s6_bad_closet", "", {}},
+            {"回房间",     "s6_room303",    "", {}},
+            {"回走廊",     "s6_hall1",      "", {}},
+        }
+    };
+
+    s.nodes["s6_storage"] = {
+        "储物间里堆满落灰的纸箱和旧家具。\n"
+        "靠墙有一排铁架子。角落里立着一个大衣柜。",
+        {
+            {"翻找架子",     "s6_storage2",  "", {}},
+            {"躲进柜子",     "s6_bad_storage","", {"flashlight"}},
+            {"回走廊",       "s6_hall1",     "", {}},
+        }
+    };
+
+    s.nodes["s6_storage2"] = {
+        "你翻找铁架子，在最低层摸到一个布包。\n"
+        "布包里有一截蜡烛、一卷麻绳，还有一把生锈的旧钥匙。\n"
+        "铁架子后面，天花板角落的通风口露了出来。\n"
+        "架子最里面，似乎还压着什么东西。",
+        {
+            {"拿走蜡烛、绳子和旧钥匙", "s6_right",     "candle+rope+old_key", {}},
+            {"继续翻找",               "s6_bad_doll",  "", {}},
+            {"爬进通风口",             "s6_bad_vent",  "", {}},
+            {"回走廊",                 "s6_hall1",     "", {}},
+        }
+    };
+
+    s.nodes["s6_office"] = {
+        "值班室里亮着一盏台灯。桌上摊着值班记录和一台老监控。\n"
+        "抽屉半开着。",
+        {
+            {"翻值班台",     "s6_office2",    "", {}},
+            {"打开监控屏幕", "s6_bad_monitor", "", {"shard"}},
+            {"回走廊",       "s6_hall1",      "", {}},
+        }
+    };
+
+    s.nodes["s6_office2"] = {
+        "你拉开值班台抽屉。里面有一串钥匙，\n"
+        "其中一把钥匙柄上刻着电梯的图案。\n"
+        "抽屉角落里还有一小瓶安眠药。",
+        {
+            {"拿走电梯钥匙", "s6_hall1", "elevator_key", {}},
+            {"拿走安眠药",   "s6_hall1", "pill",          {}},
+            {"不拿，回走廊", "s6_hall1", "",              {}},
+        }
+    };
+
+    s.nodes["s6_good"] = {
+        "你把光源点亮，装入保险丝，电梯里的灯一盏盏亮了起来。\n"
+        "橘黄色的光在轿厢里铺开，那股若有若无的呼吸声退到了角落。\n"
+        "你按下 1 楼，电梯平稳下行。\n"
+        "数字从 3 跳到 2，再跳到 1。\n"
+        "“叮——”门开了。\n"
+        "门外不是走廊，而是清晨的街道。\n"
+        "阳光正好，风里带着雨后青草的味道。\n"
+        "你走出电梯，身后的公寓楼在晨光里一点点变淡，最终消失。\n\n"
+        "（好结局：回廊尽头）",
+        {}
+    };
+
+    s.nodes["s6_sunrise"] = {
+        "你把手电筒夹在腋下，装入保险丝，然后按下了顶楼。\n"
+        "电梯没有像上次那样停在无名的楼层。\n"
+        "它一直往上，数字越过 3、4、5……最后停在了“顶楼”。\n"
+        "门开了。外面不是走廊，是一段通往天台的铁梯。\n"
+        "你爬上去，推开头顶的铁门——\n"
+        "天边正泛起一线鱼肚白。\n"
+        "风很大，但很干净。你关掉手电筒，站在天台边缘，\n"
+        "看着太阳从城市尽头一点点升起来。\n"
+        "身后的公寓楼在晨光里安静地站着，再也没有一盏灯闪。\n"
+        "你活到了天亮。\n\n"
+        "（隐藏结局：日出）",
+        {}
+    };
+
+    s.nodes["s6_timeout"] = {
+        "第三十三步。\n"
+        "走廊尽头传来一声轻响，像是有人拉下了总闸。\n"
+        "灯光从远到近，一盏接一盏地熄灭。\n"
+        "黑暗涌到你脚边，你听见无数扇门同时打开的声音。\n"
+        "你还没来得及迈步，就被人从背后轻轻按住了肩膀。\n\n"
+        "（坏结局：灯灭）",
+        {}
+    };
+
+    s.nodes["s6_bad_peephole"] = {
+        "你把镜子碎片对准猫眼，碎片里映出走廊的倒影。\n"
+        "走廊里站着一个和你一模一样的人，正贴着猫眼往里看。\n"
+        "你们对视了一瞬。\n"
+        "然后你听见门外传来钥匙转动的声音——是 301 的钥匙。\n\n"
+        "（坏结局：猫眼）",
+        {}
+    };
+
+    s.nodes["s6_bad_bed_under"] = {
+        "你打着手电筒，趴到地上往床底看。\n"
+        "床底有一双眼睛，正一眨不眨地看着你。\n"
+        "你还没来得及后退，一只手就抓住了你的手腕，\n"
+        "把你整个人拖进了床底。\n\n"
+        "（坏结局：床下）",
+        {}
+    };
+
+    s.nodes["s6_bad_note"] = {
+        "你用放大镜对准字条背面。背面只有一行小字，\n"
+        "字迹却是你自己的：\n"
+        "“不要读背面。”\n"
+        "你盯着那行字，越看越觉得它像刚写上去的。\n"
+        "等你回过神，字条已经不见了，而你的手背上多了一行墨迹。\n\n"
+        "（坏结局：字条背面）",
+        {}
+    };
+
+    s.nodes["s6_bad_whisper"] = {
+        "你举着放大镜贴近墙面，想看清墙皮下的纹路。\n"
+        "低语声忽然停了。\n"
+        "然后墙里传来一声很轻的回应，用你的声音说：\n"
+        "“我听见你了。”\n"
+        "墙面开始微微鼓起，像有什么东西要从里面挤出来。\n\n"
+        "（坏结局：墙语）",
+        {}
+    };
+
+    s.nodes["s6_bad_fire"] = {
+        "你攥紧麻绳推开门，热浪扑面而来。\n"
+        "消防通道里没有楼梯，只有一片火海。\n"
+        "门在你身后自动合上，锁舌落下的声音很轻。\n"
+        "火光里，有人朝你招了招手。\n\n"
+        "（坏结局：消防通道）",
+        {}
+    };
+
+    s.nodes["s6_bad_stair_fall"] = {
+        "你打着手电筒，一步两级往下跑。\n"
+        "跑到转角时，脚下的台阶忽然少了一级。\n"
+        "你整个人向前扑倒，楼梯在眼前旋转、拉长。\n"
+        "你听见自己的脚步声，一直往下，一直往下。\n\n"
+        "（坏结局：踏空）",
+        {}
+    };
+
+    s.nodes["s6_bad_storage"] = {
+        "你打着手电筒，躲进储物间的柜子里，拉上门。\n"
+        "柜子里很黑，能听见自己的心跳。\n"
+        "脚步声在储物间里转了一圈，停在柜门前。\n"
+        "柜门被轻轻敲了两下。\n"
+        "“找到你了。”\n\n"
+        "（坏结局：储物柜）",
+        {}
+    };
+
+    s.nodes["s6_bad_monitor"] = {
+        "你把镜子碎片举到监控屏幕前，屏幕里映出走廊的实时画面。\n"
+        "画面里，你正站在值班室门口，抬头看着监控。\n"
+        "可画面里的你，身后还站着一个人。\n"
+        "你猛地回头——身后什么也没有。\n"
+        "再转回屏幕时，画面里的你已经不见了。\n\n"
+        "（坏结局：监控）",
+        {}
+    };
+
+    s.nodes["s6_bad_jump"] = {
+        "你攥着麻绳，打开窗探身出去。\n"
+        "窗外没有街道，也没有地面，只有一片浓雾。\n"
+        "你脚下一滑，绳子从手里脱了出去——\n"
+        "雾吞没了你，连回声都没有。\n\n"
+        "（坏结局：坠窗）",
+        {}
+    };
+
+    s.nodes["s6_bad_return_bed"] = {
+        "你吞下安眠药，拉上窗帘，回到床上躺下。\n"
+        "被子很软，枕头很暖。你告诉自己，这只是个梦。\n"
+        "闭上眼睛之后，你听见门锁轻轻转了一下。\n"
+        "然后你再也睁不开眼睛。\n\n"
+        "（坏结局：长眠）",
+        {}
+    };
+
+    s.nodes["s6_bad_roof"] = {
+        "你走到天台边缘，往下看。\n"
+        "楼下不是街道，而是一片深不见底的黑。\n"
+        "风从下面吹上来，带着无数人的低语。\n"
+        "你身后的门，轻轻关上了。\n\n"
+        "（坏结局：天台）",
+        {}
+    };
+
+    s.nodes["s6_bad_stranger"] = {
+        "你朝那个穿旧大衣的人走过去。\n"
+        "他转过身，大衣下面没有身体，只有一片旋转的雾。\n"
+        "“你终于来了。”雾里传出很多人的声音，\n"
+        "“我们等你很久了。”\n\n"
+        "（坏结局：陌生人）",
+        {}
+    };
+
+    s.nodes["s6_bad_flood"] = {
+        "你拧开水泵房的门把手。\n"
+        "门后没有水泵，只有一整面墙的水。\n"
+        "水在门开的瞬间涌了出来，灌满走廊、灌满楼梯。\n"
+        "你被水流裹着往下沉，头顶的光越来越远。\n\n"
+        "（坏结局：水淹）",
+        {}
+    };
+
+    s.nodes["s6_bad_power"] = {
+        "你拉下总闸。整栋楼瞬间陷入黑暗。\n"
+        "黑暗里，所有房间的门同时打开。\n"
+        "你听见很多脚步，从四面八方朝地下室走来。\n"
+        "有人在你耳边轻声说：“谢谢。”\n\n"
+        "（坏结局：断电）",
+        {}
+    };
+
+    s.nodes["s6_bad_hide"] = {
+        "你躲进角落的旧帆布里，屏住呼吸。\n"
+        "脚步声在地下室里转了一圈，停在帆布前。\n"
+        "帆布被掀开一条缝，一只眼睛凑了进来。\n"
+        "“别躲了。”它说，“这里只有我们。”\n\n"
+        "（坏结局：角落）",
+        {}
+    };
+
+    s.nodes["s6_bad_elevator1"] = {
+        "你按下 1 楼。电梯开始下行，但数字停在了 1 和 2 之间。\n"
+        "轿厢里的灯灭了，门却缓缓打开——\n"
+        "门外是一堵砖墙，墙上用粉笔写着：“这里没有一楼。”\n\n"
+        "（坏结局：一楼）",
+        {}
+    };
+
+    s.nodes["s6_bad_elevator2"] = {
+        "电梯一路上行，数字越过 3、4、5……\n"
+        "最后停在了一个没有数字的楼层。\n"
+        "门开了，外面是一条和你刚才走过的走廊一模一样的走廊。\n"
+        "走廊尽头的 301 门前，站着另一个你。\n\n"
+        "（坏结局：顶楼）",
+        {}
+    };
+
+    s.nodes["s6_bad_elevator3"] = {
+        "你按下 B1。电梯没有动，只是轿厢里的灯变成了红色。\n"
+        "广播里传来一个很轻的声音：“B1 不停靠。”\n"
+        "你还没反应过来，脚下的地板就消失了。\n"
+        "你坠入井道深处，头顶的电梯门慢慢合拢。\n\n"
+        "（坏结局：地下）",
+        {}
+    };
+
+    s.nodes["s6_bad_elevator_dark"] = {
+        "你按下 1 楼，电梯开始下行。\n"
+        "电梯的灯没有亮，只有面板上一点微弱的红光。\n"
+        "你手里的光只够照亮脚边，照不到身后。\n"
+        "黑暗里，你感觉到有人站在你背后，呼吸拂在你后颈上。\n"
+        "电梯停下的瞬间，那只手轻轻搭上了你的肩膀。\n\n"
+        "（坏结局：黑暗电梯）",
+        {}
+    };
+
+    s.nodes["s6_bad_neighbor1"] = {
+        "你敲了三下门。门里安静了一瞬，然后传来三下回敲。\n"
+        "你等了一会儿，又敲了两下。\n"
+        "门里也回了两下。\n"
+        "然后门开了一条缝，一只苍白的手伸出来，把你拉了进去。\n\n"
+        "（坏结局：敲门）",
+        {}
+    };
+
+    s.nodes["s6_bad_neighbor2"] = {
+        "你蹲下身，从 303 的门缝往里看。\n"
+        "门缝里也有一只眼睛，正在往外看。\n"
+        "你们对视了很久。\n"
+        "然后那只眼睛眨了一下，门缝里的光灭了。\n\n"
+        "（坏结局：门缝）",
+        {}
+    };
+
+    s.nodes["s6_bad_doll"] = {
+        "你继续往架子深处翻找。\n"
+        "指尖碰到一个软软的东西——是一个旧布娃娃。\n"
+        "布娃娃的脸是用线缝的，眼睛的位置缝着两颗黑纽扣。\n"
+        "你把它拿起来的瞬间，它睁开了眼睛。\n\n"
+        "（坏结局：布娃娃）",
+        {}
+    };
+
+    s.nodes["s6_bad_phone"] = {
+        "你接起电话。听筒里先是一阵杂音，然后是一个熟悉的声音。\n"
+        "那是你自己的声音，从很远的地方传来：\n"
+        "“别接这个电话。”\n"
+        "你想挂断，手指却按不动挂机键。\n"
+        "听筒里的声音继续说：“现在轮到你了。”\n\n"
+        "（坏结局：电话）",
+        {}
+    };
+
+    s.nodes["s6_bad_tv"] = {
+        "你打开电视。屏幕上是一片雪花，然后画面渐渐清晰。\n"
+        "画面里是 303 的客厅，摄像机正对着沙发。\n"
+        "沙发上坐着一个背对你的人，穿着和你一样的衣服。\n"
+        "他慢慢转过头来。\n\n"
+        "（坏结局：电视）",
+        {}
+    };
+
+    s.nodes["s6_bad_bath"] = {
+        "你拉开浴缸帘。浴缸里放满了水，水面上漂着一层雾气。\n"
+        "水底有个人影，正仰面看着你。\n"
+        "那张脸和你一模一样。\n"
+        "水面忽然漫过浴缸边缘，朝你脚边涌来。\n\n"
+        "（坏结局：浴缸）",
+        {}
+    };
+
+    s.nodes["s6_bad_closet"] = {
+        "你钻进衣柜，关上门。\n"
+        "衣柜里挂着的那几件旧衣服，忽然都动了起来。\n"
+        "衣架轻轻摇晃，袖口从你脸边擦过。\n"
+        "黑暗里，有人在你耳边数数，从一数到三十。\n\n"
+        "（坏结局：衣柜）",
+        {}
+    };
+
+    s.nodes["s6_bad_mirror"] = {
+        "你抬头看镜子。镜子上蒙着水汽，看不清脸。\n"
+        "你伸手擦了擦镜面。\n"
+        "镜子里的人没有跟着擦。\n"
+        "它只是站在那里，冲你笑了一下，然后伸手推开了镜面。\n\n"
+        "（坏结局：镜子）",
+        {}
+    };
+
+    s.nodes["s6_bad_vent"] = {
+        "你拆下通风口的铁栅，钻了进去。\n"
+        "通风管里又窄又冷，只能匍匐前进。\n"
+        "爬了没多久，前面的管道忽然向下倾斜。\n"
+        "你来不及抓住什么，就顺着管道滑了下去。\n\n"
+        "（坏结局：通风口）",
+        {}
+    };
+
+    s.successEndings = {"s6_good", "s6_sunrise"};
+    return s;
+}
+
+// ============================================================
+// 故事 7：无限回廊（无步数上限 · 1 好结局）
+// ============================================================
+Story buildStory7() {
+    Story s;
+    s.title = "无限回廊";
+    s.intro = "《无限回廊》—— 无解难度\n"
+              "你被强行转入了一个无限循环空间。\n"
+              "每条走廊都一模一样，每扇门都一模一样。\n"
+              "没有尽头，也没有回头路。\n"
+              "走出去的唯一办法，藏在某一扇你分不清的门后。";
+    s.start = "door1";
+    s.maxSteps = 0;
+    s.timeoutNode = "";
+    s.showSteps = false;
+    s.trueEnding = "s7_good";
+
+    const std::string doorText = "你面前有四扇门：\n1. A 门\n2. B 门\n3. C 门\n4. D 门";
+
+    auto wrap = [](int n) {
+        int v = ((n - 1) % 396 + 396) % 396 + 1;
+        return "door" + std::to_string(v);
+    };
+
+    for (int i = 1; i <= 396; ++i) {
+        std::string id = "door" + std::to_string(i);
+        if (i == 18) {
+            s.nodes[id] = {
+                doorText,
+                {
+                    {"进 A 门", wrap(i + 4),  "", {}},
+                    {"进 B 门", "s7_good",    "", {}},
+                    {"进 C 门", wrap(i + 18), "", {}},
+                    {"进 D 门", wrap(i + 25), "", {}},
+                }
+            };
+        } else {
+            s.nodes[id] = {
+                doorText,
+                {
+                    {"进 A 门", wrap(i + 4),  "", {}},
+                    {"进 B 门", wrap(i + 11),  "", {}},
+                    {"进 C 门", wrap(i + 18), "", {}},
+                    {"进 D 门", wrap(i + 25), "", {}},
+                }
+            };
+        }
+    }
+
+    s.nodes["s7_good"] = {
+        "你推开那扇门。\n"
+        "门后不是另一条走廊，而是一道很窄的光。\n"
+        "光从门缝里挤进来，落在你脚边，暖得不像真的。\n"
+        "你往前走了一步，又走了一步——\n"
+        "身后的回廊还在无限延伸，但你已经不在里面了。\n"
+        "你逃出了这个无限循环空间。\n\n"
+        "（好结局：出口）",
+        {}
+    };
+
+    s.successEndings = {"s7_good"};
+    return s;
+}
+
+// ============================================================
 // 主菜单
 // ============================================================
 int main() {
-    system("chcp 936 > nul");
-    // system("chcp 65001 > nul"); // 需要 UTF-8 中文时打开这个
-    setlocale(LC_ALL, "zh-CN");
+    SetConsoleOutputCP(936);
+    SetConsoleCP(936);
 
     Story easy       = buildEasy();
     Story medium     = buildMedium();
     Story hard       = buildHard();
     Story impossible = buildImpossible();
     Story nightmare  = buildStory5();
+    Story hell       = buildStory6();
+    Story endless    = buildStory7();
 
-    bool hardCleared = false;
-    bool impCleared  = false;
+    bool hardCleared    = false;
+    bool impCleared     = false;
+    bool story6Unlocked = false;
 
     while (true) {
+        int maxChoice = story6Unlocked ? 6 : 5;
+
         std::cout << "\n" << std::string(62, '*') << "\n";
         std::cout << "            选 择 故 事（难度递增）\n";
         std::cout << std::string(62, '*') << "\n";
+        std::cout << "  0) 无解：《无限回廊》    —— 无步数上限\n";
         std::cout << "  1) 简单：《雨夜寻猫》    —— 无限制，4 种结局\n";
         std::cout << "  2) 中等：《雾隐古堡》    —— 多线索探索，6 种结局\n";
         std::cout << "  3) 困难：《十三声钟响》  —— 5 种结局\n";
-
         if (hardCleared)
             std::cout << "  4) 极难：《回音之井》    —— 8 种结局\n";
         else
@@ -1597,10 +2348,14 @@ int main() {
         else
             std::cout << "  5) ？？？                —— ？？？\n";
 
-        std::cout << "  0) 退出\n\n";
+        if (story6Unlocked)
+            std::cout << "  6) 地狱：《回廊尽头》    —— 30 种结局，只有一种能活到天亮\n";
 
-        int c = readChoice(0, 5);
-        if (c < 0 || c == 0) break;
+        std::cout << "  -1) 退出\n\n";
+
+        int c = readMenuChoice(maxChoice, hardCleared, impCleared, story6Unlocked);
+        if (c == -1) break;
+        if (c == -2) continue;
 
         if (c == 4 && !hardCleared) {
             std::cout << "\n尚未解锁。先在《十三声钟响》里走到成功结局吧。\n";
@@ -1616,33 +2371,48 @@ int main() {
             continue;
         }
 
-        if (c == 1) {
+        if (c == 0) {
+            runStory(endless);
+        } else if (c == 1) {
             runStory(easy);
         } else if (c == 2) {
             runStory(medium);
         } else if (c == 3) {
             bool cleared = runStory(hard);
-            if (cleared && !hardCleared) {
-                std::cout << "\n" << std::string(62, '#') << "\n";
-                std::cout << "  【新的故事已解锁：《回音之井》】\n";
-                std::cout << std::string(62, '#') << "\n";
+            if (cleared) {
+                if (!hardCleared) {
+                    std::cout << "\n" << std::string(62, '#') << "\n";
+                    std::cout << "  【新的故事已解锁：《回音之井》】\n";
+                    std::cout << std::string(62, '#') << "\n";
+                    pause();
+                }
                 hardCleared = true;
-                pause();
             }
         } else if (c == 4) {
             bool cleared = runStory(impossible);
-            if (cleared && !impCleared) {
-                std::cout << "\n" << std::string(62, '#') << "\n";
-                std::cout << "  【新的故事已解锁：《午夜末班车》】\n";
-                std::cout << std::string(62, '#') << "\n";
+            if (cleared) {
+                if (!impCleared) {
+                    std::cout << "\n" << std::string(62, '#') << "\n";
+                    std::cout << "  【新的故事已解锁：《午夜末班车》】\n";
+                    std::cout << std::string(62, '#') << "\n";
+                    pause();
+                }
                 impCleared = true;
-                pause();
             }
         } else if (c == 5) {
-            runStory(nightmare);
+            bool reachedTrue = false;
+            runStory(nightmare, &reachedTrue);
+            if (reachedTrue && !story6Unlocked) {
+                story6Unlocked = true;
+                std::cout << "\n" << std::string(62, '#') << "\n";
+                std::cout << "  【真结局达成！新的故事已解锁：《回廊尽头》】\n";
+                std::cout << std::string(62, '#') << "\n";
+                pause();
+            }
+        } else if (c == 6) {
+            runStory(hell);
         }
     }
-
     std::cout << "再见！\n";
     pause();
     return 0;
